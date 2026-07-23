@@ -2,10 +2,9 @@ import os
 import subprocess
 import sys
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
-from fastapi.templating import Jinja2Templates
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 
 import skillwaggle
 from skillwaggle import config
@@ -15,7 +14,6 @@ app = FastAPI(title="Skillwaggle Dashboard")
 # Templates and static assets live inside the installed package
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 app.mount("/static", StaticFiles(directory=os.path.join(BASE_DIR, "static")), name="static")
-templates = Jinja2Templates(directory=os.path.join(BASE_DIR, "templates"))
 
 
 def _unregistered_response():
@@ -26,8 +24,8 @@ def _unregistered_response():
 
 
 @app.get("/")
-async def read_root(request: Request):
-    return templates.TemplateResponse("index.html", {"request": request})
+async def read_root():
+    return FileResponse(os.path.join(BASE_DIR, "templates", "index.html"))
 
 
 @app.get("/api/skills")

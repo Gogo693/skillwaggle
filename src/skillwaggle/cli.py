@@ -5,6 +5,7 @@ cli.py - Skillwaggle Marketplace CLI.
 Browse, install, and manage agent skills from the command line.
 
 Usage:
+    skillwaggle init <git-url-or-path>
     skillwaggle list
     skillwaggle install <skill-name> [skill-name...]
     skillwaggle uninstall <skill-name>
@@ -20,96 +21,19 @@ import os
 import subprocess
 import sys
 
-import yaml
 from rich.console import Console
 from rich.panel import Panel
 from rich.prompt import Confirm
 from rich.table import Table
 
+from skillwaggle import config
+
 console = Console()
-
-# Paths
-INSTALLED_FILE = os.path.join(os.path.expanduser("~"), ".skillwaggle_installed")
-SKILLWAGGLE_ROOT_FILE = os.path.join(os.path.expanduser("~"), ".skillwaggle_root")
-
-RUNTIME_DIRS = [
-    os.path.join(os.path.expanduser("~"), ".antigravity", "skills"),
-    os.path.join(os.path.expanduser("~"), ".claude", "skills"),
-]
-
-
-def get_skillwaggle_root():
-    """Resolve the skillwaggle root from ~/.skillwaggle_root."""
-    if os.path.exists(SKILLWAGGLE_ROOT_FILE):
-        with open(SKILLWAGGLE_ROOT_FILE, "r") as f:
-            root = f.read().strip()
-            if os.path.isdir(root):
-                return root
-    return None
-
-
-def get_skills_dir(skillwaggle_root):
-    return os.path.join(skillwaggle_root, "hub", "skills")
-
-
-def parse_skill_frontmatter(skill_md_path):
-    """Parse YAML frontmatter from a SKILL.md file."""
-    if not os.path.exists(skill_md_path):
-        return {}
-    with open(skill_md_path, "r") as f:
-        content = f.read()
-    if not content.startswith("---"):
-        return {}
-    parts = content.split("---", 2)
-    if len(parts) < 3:
-        return {}
-    try:
-        return yaml.safe_load(parts[1]) or {}
-    except yaml.YAMLError:
-        return {}
-
-
-def get_installed_skills():
-    """Read the set of installed skill names from ~/.skillwaggle_installed."""
-    if not os.path.exists(INSTALLED_FILE):
-        return set()
-    with open(INSTALLED_FILE, "r") as f:
-        return {line.strip() for line in f if line.strip()}
-
-
-def save_installed_skills(installed):
-    """Write the set of installed skill names to ~/.skillwaggle_installed."""
-    with open(INSTALLED_FILE, "w") as f:
-        for name in sorted(installed):
-            f.write(name + "\n")
-
-
-def discover_skills(skillwaggle_root):
-    """Return a list of skill dicts with metadata."""
-    skills_dir = get_skills_dir(skillwaggle_root)
-    skills = []
-    if not os.path.isdir(skills_dir):
-        return skills
-    for skill_name in sorted(os.listdir(skills_dir)):
-        skill_path = os.path.join(skills_dir, skill_name)
-        if not os.path.isdir(skill_path):
-            continue
-        skill_md = os.path.join(skill_path, "SKILL.md")
-        meta = parse_skill_frontmatter(skill_md)
-        skills.append({
-            "name": meta.get("name", skill_name),
-            "description": meta.get("description", ""),
-            "version": meta.get("version", ""),
-            "author": meta.get("author", ""),
-            "dir_name": skill_name,
-            "path": skill_path,
-        })
-    return skills
 
 
 def install_skill(skillwaggle_root, skill_name, installed):
     """Symlink a skill to runtime directories and install its dependencies."""
-    skills_dir = get_skills_dir(skillwaggle_root)
+    skills_dir = config.get_skills_dir(skillwaggle_root)
     skill_path = os.path.join(skills_dir, skill_name)
 
     if not os.path.isdir(skill_path):
@@ -117,7 +41,7 @@ def install_skill(skillwaggle_root, skill_name, installed):
         return False
 
     # Symlink to each runtime directory
-    for runtime_dir in RUNTIME_DIRS:
+    for runtime_dir in config.runtime_dirs():
         os.makedirs(runtime_dir, exist_ok=True)
         link_path = os.path.join(runtime_dir, skill_name)
         if os.path.islink(link_path):
@@ -137,29 +61,71 @@ def install_skill(skillwaggle_root, skill_name, installed):
         )
 
     installed.add(skill_name)
-    save_installed_skills(installed)
+    config.save_installed_skills(installed)
     console.print(f"  [green]Installed {skill_name}[/green]")
     return True
 
 
 def uninstall_skill(skill_name, installed):
     """Remove symlinks for a skill from runtime directories."""
-    for runtime_dir in RUNTIME_DIRS:
+    for runtime_dir in config.runtime_dirs():
         link_path = os.path.join(runtime_dir, skill_name)
         if os.path.islink(link_path):
             os.remove(link_path)
 
     installed.discard(skill_name)
-    save_installed_skills(installed)
+    config.save_installed_skills(installed)
     console.print(f"  [green]Uninstalled {skill_name}[/green]")
 
 
 # --- Commands ---
 
+def looks_like_git_url(source):
+    return "://" in source or source.startswith("git@") or source.endswith(".git")
+
+
+def cmd_init(source, dest_dir=None, force=False):
+    """Register a hub repo: clone it if given a git URL, or point at a local path."""
+    existing = config.get_skillwaggle_root()
+
+    if looks_like_git_url(source):
+        dest = os.path.abspath(os.path.expanduser(dest_dir or config.default_hub_dir()))
+        if os.path.isdir(dest) and os.listdir(dest):
+            console.print(f"[red]{dest} already exists and is not empty.[/red]")
+            console.print(f"Either remove it, or register it directly: skillwaggle init {dest}")
+            sys.exit(1)
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        console.print(f"Cloning {source} -> {dest}")
+        result = subprocess.run(["git", "clone", source, dest])
+        if result.returncode != 0:
+            console.print("[red]git clone failed.[/red]")
+            sys.exit(1)
+        root = dest
+    else:
+        root = os.path.abspath(os.path.expanduser(source))
+        if not os.path.isdir(root):
+            console.print(f"[red]Path not found: {root}[/red]")
+            sys.exit(1)
+
+    if not config.is_valid_hub_root(root):
+        console.print(f"[red]{root} does not contain hub/skills/ — not a skillwaggle hub.[/red]")
+        sys.exit(1)
+
+    if existing and os.path.abspath(existing) != root and not force:
+        if not Confirm.ask(f"Root already registered at {existing}. Replace with {root}?"):
+            console.print("Aborted.")
+            sys.exit(1)
+
+    config.write_skillwaggle_root(root)
+    config.write_sync_state(root)
+    console.print(f"[green]Registered skillwaggle root: {root}[/green]")
+    console.print("Next: skillwaggle list / skillwaggle install <name>")
+
+
 def cmd_list(skillwaggle_root):
     """Show all available skills with install status."""
-    skills = discover_skills(skillwaggle_root)
-    installed = get_installed_skills()
+    skills = config.discover_skills(skillwaggle_root)
+    installed = config.get_installed_skills()
 
     if not skills:
         console.print("[yellow]No skills found in the hub.[/yellow]")
@@ -187,7 +153,7 @@ def cmd_list(skillwaggle_root):
 
 def cmd_install(skillwaggle_root, names):
     """Install one or more skills."""
-    installed = get_installed_skills()
+    installed = config.get_installed_skills()
     for name in names:
         if name in installed:
             console.print(f"[yellow]{name} is already installed.[/yellow]")
@@ -197,7 +163,7 @@ def cmd_install(skillwaggle_root, names):
 
 def cmd_uninstall(names):
     """Uninstall one or more skills."""
-    installed = get_installed_skills()
+    installed = config.get_installed_skills()
     for name in names:
         if name not in installed:
             console.print(f"[yellow]{name} is not installed.[/yellow]")
@@ -207,8 +173,8 @@ def cmd_uninstall(names):
 
 def cmd_search(skillwaggle_root, query):
     """Search skills by name or description."""
-    skills = discover_skills(skillwaggle_root)
-    installed = get_installed_skills()
+    skills = config.discover_skills(skillwaggle_root)
+    installed = config.get_installed_skills()
     query_lower = query.lower()
 
     matches = [
@@ -235,7 +201,7 @@ def cmd_search(skillwaggle_root, query):
 
 def cmd_status(skillwaggle_root):
     """Show installed skills and platform info."""
-    installed = get_installed_skills()
+    installed = config.get_installed_skills()
 
     info = f"[bold]Skillwaggle Root:[/bold] {skillwaggle_root}\n"
     info += f"[bold]Installed Skills:[/bold] {len(installed)}\n"
@@ -247,7 +213,7 @@ def cmd_status(skillwaggle_root):
 
     # Runtime directories
     info += "\n\n[bold]Runtime Directories:[/bold]"
-    for rd in RUNTIME_DIRS:
+    for rd in config.runtime_dirs():
         exists = "[green]✓[/green]" if os.path.isdir(rd) else "[red]✗[/red]"
         info += f"\n  {exists} {rd}"
 
@@ -255,7 +221,7 @@ def cmd_status(skillwaggle_root):
 
 
 def cmd_sync(skillwaggle_root):
-    """Git pull the skillwaggle repo and refresh installed skills."""
+    """Git pull the hub repo and refresh installed skills."""
     console.print("[bold]Syncing Skillwaggle...[/bold]")
 
     # Git pull
@@ -265,11 +231,12 @@ def cmd_sync(skillwaggle_root):
     )
     if result.returncode == 0:
         console.print(f"  [green]Git pull OK:[/green] {result.stdout.strip()}")
+        config.write_sync_state(skillwaggle_root)
     else:
         console.print(f"  [yellow]Git pull:[/yellow] {result.stderr.strip() or result.stdout.strip()}")
 
     # Re-install all currently installed skills to refresh symlinks
-    installed = get_installed_skills()
+    installed = config.get_installed_skills()
     if installed:
         console.print(f"  Refreshing {len(installed)} installed skill(s)...")
         for name in sorted(installed):
@@ -280,7 +247,7 @@ def cmd_sync(skillwaggle_root):
 
 def cmd_edit(skillwaggle_root, skill_name):
     """Open a skill's SKILL.md in the user's editor."""
-    skills_dir = get_skills_dir(skillwaggle_root)
+    skills_dir = config.get_skills_dir(skillwaggle_root)
     skill_path = os.path.join(skills_dir, skill_name)
     skill_md = os.path.join(skill_path, "SKILL.md")
 
@@ -297,14 +264,11 @@ def cmd_edit(skillwaggle_root, skill_name):
     subprocess.run([editor, skill_md])
 
 
-def cmd_dashboard(skillwaggle_root):
-    """Launch the web dashboard."""
-    main_py = os.path.join(skillwaggle_root, "src", "skillwaggle", "api", "main.py")
-    if not os.path.exists(main_py):
-        console.print("[red]Dashboard not found.[/red]")
-        return
-    console.print("[bold]Launching Skillwaggle Dashboard...[/bold]")
-    subprocess.run([sys.executable, main_py])
+def cmd_dashboard(host="127.0.0.1", port=8000):
+    """Launch the web dashboard from the installed package."""
+    import uvicorn
+    console.print(f"[bold]Skillwaggle Dashboard → http://{host}:{port}[/bold]")
+    uvicorn.run("skillwaggle.api.main:app", host=host, port=port)
 
 
 def main():
@@ -313,6 +277,11 @@ def main():
         description="Skillwaggle — Agent Skill Marketplace CLI",
     )
     sub = parser.add_subparsers(dest="command")
+
+    p_init = sub.add_parser("init", help="Register a hub repo (git URL to clone, or local path)")
+    p_init.add_argument("source", help="Git URL or local path of the hub repo")
+    p_init.add_argument("--dir", dest="dest_dir", help="Clone destination (default: ~/.skillwaggle/hub)")
+    p_init.add_argument("--force", action="store_true", help="Replace an already-registered root without asking")
 
     sub.add_parser("list", help="List all available skills")
 
@@ -330,7 +299,10 @@ def main():
 
     sub.add_parser("status", help="Show installed skills and platform info")
     sub.add_parser("sync", help="Git pull and refresh installed skills")
-    sub.add_parser("dashboard", help="Launch the web dashboard")
+
+    p_dash = sub.add_parser("dashboard", help="Launch the web dashboard")
+    p_dash.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
+    p_dash.add_argument("--port", type=int, default=8000, help="Bind port (default: 8000)")
 
     args = parser.parse_args()
 
@@ -338,11 +310,19 @@ def main():
         parser.print_help()
         return
 
-    skillwaggle_root = get_skillwaggle_root()
+    # init and dashboard don't require a registered root
+    if args.command == "init":
+        cmd_init(args.source, dest_dir=args.dest_dir, force=args.force)
+        return
+    if args.command == "dashboard":
+        cmd_dashboard(host=args.host, port=args.port)
+        return
+
+    skillwaggle_root = config.get_skillwaggle_root()
     if not skillwaggle_root:
         console.print(
-            "[red]Skillwaggle root not found.[/red] "
-            "Run sync.sh first or set ~/.skillwaggle_root manually."
+            "[red]No skillwaggle root registered.[/red] "
+            "Run: skillwaggle init <git-url-or-path>"
         )
         sys.exit(1)
 
@@ -360,8 +340,6 @@ def main():
         cmd_status(skillwaggle_root)
     elif args.command == "sync":
         cmd_sync(skillwaggle_root)
-    elif args.command == "dashboard":
-        cmd_dashboard(skillwaggle_root)
 
 
 if __name__ == "__main__":

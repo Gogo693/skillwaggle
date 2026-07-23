@@ -2,60 +2,27 @@ import os
 import subprocess
 import sys
 
-import yaml
 from fastapi import FastAPI, Request
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from fastapi.responses import JSONResponse
 
+import skillwaggle
+from skillwaggle import config
+
 app = FastAPI(title="Skillwaggle Dashboard")
 
-# Paths
+# Templates and static assets live inside the installed package
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(BASE_DIR)))
-HUB_DIR = os.path.join(REPO_ROOT, "hub")
-SYNC_STATE_FILE = os.path.join(os.path.expanduser("~"), ".skillwaggle_sync_state")
-INSTALLED_FILE = os.path.join(os.path.expanduser("~"), ".skillwaggle_installed")
-
-RUNTIME_DIRS = [
-    os.path.join(os.path.expanduser("~"), ".antigravity", "skills"),
-    os.path.join(os.path.expanduser("~"), ".claude", "skills"),
-]
-
 app.mount("/static", StaticFiles(directory=os.path.join(BASE_DIR, "static")), name="static")
 templates = Jinja2Templates(directory=os.path.join(BASE_DIR, "templates"))
 
 
-def parse_skill_frontmatter(skill_md_path):
-    """Parse YAML frontmatter from a SKILL.md file."""
-    if not os.path.exists(skill_md_path):
-        return {}
-    with open(skill_md_path, "r") as f:
-        content = f.read()
-    if not content.startswith("---"):
-        return {}
-    parts = content.split("---", 2)
-    if len(parts) < 3:
-        return {}
-    try:
-        return yaml.safe_load(parts[1]) or {}
-    except yaml.YAMLError:
-        return {}
-
-
-def get_installed_skills():
-    """Read the set of installed skill names from ~/.skillwaggle_installed."""
-    if not os.path.exists(INSTALLED_FILE):
-        return set()
-    with open(INSTALLED_FILE, "r") as f:
-        return {line.strip() for line in f if line.strip()}
-
-
-def save_installed_skills(installed):
-    """Write the set of installed skill names to ~/.skillwaggle_installed."""
-    with open(INSTALLED_FILE, "w") as f:
-        for name in sorted(installed):
-            f.write(name + "\n")
+def _unregistered_response():
+    return JSONResponse(
+        content={"error": "No hub registered. Run: skillwaggle init <git-url-or-path>"},
+        status_code=503,
+    )
 
 
 @app.get("/")
@@ -65,38 +32,39 @@ async def read_root(request: Request):
 
 @app.get("/api/skills")
 async def get_skills():
-    skills_dir = os.path.join(HUB_DIR, "skills")
-    installed = get_installed_skills()
+    root = config.get_skillwaggle_root()
+    if not root:
+        return _unregistered_response()
+    installed = config.get_installed_skills()
     skills = []
-    if os.path.exists(skills_dir):
-        for skill_name in sorted(os.listdir(skills_dir)):
-            skill_path = os.path.join(skills_dir, skill_name)
-            if os.path.isdir(skill_path):
-                skill_md = os.path.join(skill_path, "SKILL.md")
-                meta = parse_skill_frontmatter(skill_md)
-                skills.append({
-                    "name": meta.get("name", skill_name),
-                    "description": meta.get("description", ""),
-                    "version": meta.get("version", ""),
-                    "author": meta.get("author", ""),
-                    "dependencies": meta.get("dependencies", {}),
-                    "runtimes": meta.get("runtimes", []),
-                    "path": f"hub/skills/{skill_name}",
-                    "installed": skill_name in installed,
-                })
+    for skill in config.discover_skills(root):
+        skill_md = os.path.join(skill["path"], "SKILL.md")
+        meta = config.parse_skill_frontmatter(skill_md)
+        skills.append({
+            "name": skill["name"],
+            "description": skill["description"],
+            "version": skill["version"],
+            "author": skill["author"],
+            "dependencies": meta.get("dependencies", {}),
+            "runtimes": meta.get("runtimes", []),
+            "path": f"hub/skills/{skill['dir_name']}",
+            "installed": skill["dir_name"] in installed,
+        })
     return JSONResponse(content=skills)
 
 
 @app.post("/api/skills/{name}/install")
 async def install_skill(name: str):
-    skills_dir = os.path.join(HUB_DIR, "skills")
-    skill_path = os.path.join(skills_dir, name)
+    root = config.get_skillwaggle_root()
+    if not root:
+        return _unregistered_response()
+    skill_path = os.path.join(config.get_skills_dir(root), name)
 
     if not os.path.isdir(skill_path):
         return JSONResponse(content={"error": f"Skill '{name}' not found"}, status_code=404)
 
     # Symlink to each runtime directory
-    for runtime_dir in RUNTIME_DIRS:
+    for runtime_dir in config.runtime_dirs():
         os.makedirs(runtime_dir, exist_ok=True)
         link_path = os.path.join(runtime_dir, name)
         if os.path.islink(link_path):
@@ -113,9 +81,9 @@ async def install_skill(name: str):
             check=False,
         )
 
-    installed = get_installed_skills()
+    installed = config.get_installed_skills()
     installed.add(name)
-    save_installed_skills(installed)
+    config.save_installed_skills(installed)
 
     return JSONResponse(content={"status": "installed", "name": name})
 
@@ -123,21 +91,24 @@ async def install_skill(name: str):
 @app.post("/api/skills/{name}/uninstall")
 async def uninstall_skill(name: str):
     # Remove symlinks
-    for runtime_dir in RUNTIME_DIRS:
+    for runtime_dir in config.runtime_dirs():
         link_path = os.path.join(runtime_dir, name)
         if os.path.islink(link_path):
             os.remove(link_path)
 
-    installed = get_installed_skills()
+    installed = config.get_installed_skills()
     installed.discard(name)
-    save_installed_skills(installed)
+    config.save_installed_skills(installed)
 
     return JSONResponse(content={"status": "uninstalled", "name": name})
 
 
 @app.get("/api/clients")
 async def get_clients():
-    clients_dir = os.path.join(HUB_DIR, "metadata", "clients")
+    root = config.get_skillwaggle_root()
+    if not root:
+        return _unregistered_response()
+    clients_dir = os.path.join(config.get_hub_dir(root), "metadata", "clients")
     clients = []
     if os.path.exists(clients_dir):
         for client_file in os.listdir(clients_dir):
@@ -151,26 +122,21 @@ async def get_clients():
 
 @app.get("/api/status")
 async def get_status():
-    skillwaggle_root_file = os.path.join(os.path.expanduser("~"), ".skillwaggle_root")
-    registered_root = ""
-    if os.path.exists(skillwaggle_root_file):
-        with open(skillwaggle_root_file, "r") as f:
-            registered_root = f.read().strip()
-
+    root = config.get_skillwaggle_root()
     return JSONResponse(content={
-        "repo_root": REPO_ROOT,
-        "registered_root": registered_root,
-        "hub_exists": os.path.exists(HUB_DIR)
+        "registered_root": root or "",
+        "hub_exists": config.is_valid_hub_root(root) if root else False,
+        "platform_version": skillwaggle.__version__,
     })
 
 
 @app.get("/api/sync-status")
 async def get_sync_status():
-    if not os.path.exists(SYNC_STATE_FILE):
+    if not os.path.exists(config.sync_state_file()):
         return JSONResponse(content={"synced": False})
 
     state = {}
-    with open(SYNC_STATE_FILE, "r") as f:
+    with open(config.sync_state_file(), "r") as f:
         for line in f:
             line = line.strip()
             if "=" in line:
@@ -187,4 +153,4 @@ async def get_sync_status():
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    uvicorn.run(app, host="127.0.0.1", port=8000)

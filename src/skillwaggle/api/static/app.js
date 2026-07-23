@@ -78,6 +78,11 @@ document.addEventListener('DOMContentLoaded', () => {
             const response = await fetch('/api/skills');
             const skills = await response.json();
 
+            if (response.status === 503) {
+                grid.innerHTML = `<div class="empty-state">${escapeHtml(skills.error || 'No hub registered.')} </div>`;
+                return;
+            }
+
             if (skills.length === 0) {
                 grid.innerHTML = '<div class="empty-state">No skills found in the Hub.</div>';
                 return;
@@ -172,19 +177,19 @@ document.addEventListener('DOMContentLoaded', () => {
                 syncHtml = `
                     <div class="status-info-item">
                         <label>Sync Status</label>
-                        <div class="glass">Not synced yet. Run <code>sync.sh</code> to sync.</div>
+                        <div class="glass">Not synced yet. Run <code>skillwaggle sync</code> to sync.</div>
                     </div>
                 `;
             }
 
             info.innerHTML = `
                 <div class="status-info-item">
-                    <label>Repository Location</label>
-                    <div class="glass">${escapeHtml(status.repo_root)}</div>
+                    <label>Platform Version</label>
+                    <div class="glass">${escapeHtml(status.platform_version || 'unknown')}</div>
                 </div>
                 <div class="status-info-item">
-                    <label>Global Registered Root (~/.skillwaggle_root)</label>
-                    <div class="glass">${escapeHtml(status.registered_root || 'Not Registered')}</div>
+                    <label>Hub Location (~/.skillwaggle_root)</label>
+                    <div class="glass">${escapeHtml(status.registered_root || 'Not registered — run: skillwaggle init <git-url-or-path>')}</div>
                 </div>
                 <div class="status-info-item">
                     <label>Hub Integrity Check</label>

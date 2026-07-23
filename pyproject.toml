@@ -1,0 +1,11 @@
+[project]
+name = "skillwaggle"
+version = "0.1.0"
+requires-python = ">=3.9"
+dependencies = ["rich", "pyyaml", "fastapi", "uvicorn", "jinja2", "python-multipart"]
+
+[project.scripts]
+skillwaggle = "src.skillwaggle.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["src", "src.*"]

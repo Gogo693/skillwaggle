@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Skillwaggle | Agent Skill Platform</title>
+    <link rel="stylesheet" href="/static/style.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&family=Outfit:wght@400;600;800&display=swap" rel="stylesheet">
+</head>
+<body class="dark-theme">
+    <div class="glass-bg"></div>
+    
+    <aside class="sidebar">
+        <div class="logo">
+            <span class="logo-icon">⬢</span>
+            <span class="logo-text">THE SKILLWAGGLE</span>
+        </div>
+        <nav>
+            <ul>
+                <li class="active" data-tab="skills">
+                    <span class="nav-icon">📁</span>
+                    <span>Skills library</span>
+                </li>
+                <li data-tab="clients">
+                    <span class="nav-icon">👤</span>
+                    <span>Client Metadata</span>
+                </li>
+                <li data-tab="status">
+                    <span class="nav-icon">⚙️</span>
+                    <span>Platform Status</span>
+                </li>
+            </ul>
+        </nav>
+        <div class="sidebar-footer">
+            <div class="status-indicator">
+                <span class="dot pulse"></span>
+                <span>System Online</span>
+            </div>
+        </div>
+    </aside>
+
+    <main class="content">
+        <header>
+            <h1 id="page-title">Skills Library</h1>
+            <div class="search-bar">
+                <input type="text" id="search-input" placeholder="Search skills or metadata...">
+            </div>
+        </header>
+
+        <section id="skills-view" class="tab-content active">
+            <div id="skills-grid" class="grid">
+                <!-- Skills cards will be injected here -->
+                <div class="loading-state">Scanning Skillwaggle...</div>
+            </div>
+        </section>
+
+        <section id="clients-view" class="tab-content">
+            <div id="clients-list" class="list-container">
+                <!-- Clients will be injected here -->
+            </div>
+        </section>
+
+        <section id="status-view" class="tab-content">
+            <div class="status-card glass">
+                <h2>Local Environment</h2>
+                <div id="status-info">
+                    <!-- Status info will be injected here -->
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <script src="/static/app.js"></script>
+</body>
+</html>

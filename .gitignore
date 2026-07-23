@@ -1,0 +1,18 @@
+# Secrets and system files
+.DS_Store
+.env
+*.log
+
+# Python
+__pycache__/
+*.py[cod]
+
+# Virtual environment
+.venv/
+
+# IDE
+.idea/
+
+# Local agent configs (if copied instead of symlinked)
+.antigravity/
+.claude/

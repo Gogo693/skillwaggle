@@ -75,7 +75,7 @@ Type `/{slug}` to run this skill.
     print(f"Created {logic_py_path}")
 
     print(f"\nSkill '{name}' scaffolded successfully.")
-    print("Don't forget to run './src/scripts/sync.sh' to register it.")
+    print(f"Install it with: skillwaggle install {slug}")
 
 
 if __name__ == "__main__":
